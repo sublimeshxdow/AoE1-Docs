@@ -12,9 +12,28 @@ it on per player in that player's `.per` file (strategic number 105).
 > `TRIBE_Player::loadAIInformation` (`tplayer.cpp`), `VictoryConditionRuleSystem::loadRules` /
 > `execute` (`taistrmd.cpp`), and the record definitions in `include/taiinf_records.h`.
 > **Verification:** the example reader was tested on a synthetic file built with the MSVC x86 record
-> layout (round trip and truncation checks). It was also checked against one real learn file
-> (230 bytes on disk, 696 after decompression): it parsed with no bytes left over, all fields held
-> plausible values, and the file showed the full-table slot bug described below.
+> layout (round trip and truncation checks). It was also checked against eight real learn files:
+> one from a small game (230 bytes, 696 decompressed), and the full set for computer players 2–8
+> from one 8-player game on a 250 × 250 map (4.5–13.5 KB each, 22–71 KB decompressed). All parsed
+> with no bytes left over and passed these consistency checks:
+> - every attack involves the file's own player;
+> - its own attacks are areas and attacks on it are points;
+> - the other attack fields are 0 / 0 / 0 / -1;
+> - all objects are Town Centers;
+> - `numResources ≤ maxResources`, with `maxResources` always 0 or 100 × 2ⁿ;
+> - used entries have the right `resourceType`, unique IDs and in-range `valid` values;
+> - unused slots hold the default values;
+> - all coordinates are on the map.
+>
+> The files also showed the full-table slot bug and non-zero padding bytes.
+>
+> A second set of seven files was written by the next play of the same scenario, which loaded the
+> first set. It is 20–45 KB on disk and 75–145 KB decompressed, from a game of about 100
+> minutes. It passed the same checks and confirmed the carry-over:
+> - every resource entry of the first set survived, in the same slots and order, with new entries
+>   appended after them;
+> - attack records from the first play kept their old time stamps;
+> - Town Centers last seen in the first play were still listed with their old values.
 
 ## File name and location
 
@@ -31,6 +50,10 @@ learn\<scenario name><profile name>.<player number>
 
 For example, if profile **Bob** plays `Siege.scn` and computer player 2 has SN 105 set,
 that player uses `learn\Siege.scnBob.2`.
+
+Removing a profile (`RGE_Game_Info::remove_player`) only drops it from the in-memory profile
+list. It deletes no files, so that profile's learn files stay in `learn\`, and they are used again
+if a profile with the same name is created later.
 
 If no profile is selected, the profile name is a NULL pointer passed to `sprintf("%s")`. The MSVC
 runtime prints that as `(null)`, giving `learn\Siege.scn(null).2`. This follows from the runtime's
@@ -76,8 +99,18 @@ a finished or abandoned game, restarting, loading another game, or quitting. Eac
 whose flag is 1 rewrites its own file (`O_TRUNC`), whether or not a file was loaded at the start.
 Memories therefore carry over from one play to the next.
 
-Saved games (information-AI save version ≥ 1.6) store the flag and the learn file name, so a game
-resumed from a save still writes to the same file.
+**Saved games.** A saved game (information-AI save version ≥ 1.6) stores the save flag, the learn
+file name and the AI's full memory: attacks, objects, resource arrays and lists.
+- **Loading a save never reads the learn file.** The AI is rebuilt from the save, so the memory is
+  the one from when the game was saved.
+- **The stored name is used when that game ends,** so the original profile's file is written even if
+  another profile loaded the save.
+- **Plays made since the save are lost.** When the loaded game ends, it overwrites the learn file
+  with the saved memory plus what happened after loading.
+- **Saving writes nothing.** Loading a save while a game is running tears down that game first, so
+  the running game's learn files are written before the save is loaded.
+- **Saves grow too.** Because the memory is saved with the game, accumulated learn data makes saved
+  games larger as well.
 
 ## Compression
 
@@ -125,8 +158,8 @@ counted as food.
 | 6 | 1 | uint8 | `minY` | |
 | 7 | 1 | uint8 | `maxX` | |
 | 8 | 1 | uint8 | `maxY` | |
-| 9 | 1 | uint8 | `attackingOwner` | Player number. |
-| 10 | 1 | uint8 | `targetOwner` | Player number. |
+| 9 | 1 | uint8 | `attackingOwner` | Player number; 0 (Gaia) occurs. |
+| 10 | 1 | uint8 | `targetOwner` | Player number; 0 (Gaia) occurs. |
 | 11 | 1 | — | padding | |
 | 12 | 2 | int16 | `kills` | Always 0 in this build. |
 | 14 | 1 | uint8 | `success` | Always 0 in this build. |
@@ -170,7 +203,7 @@ Two kinds of records are stored:
 | 6 | 1 | uint8 | `gatherAttempts` | (0) |
 | 7 | 1 | — | padding | |
 | 8 | 4 | int32 | `gatherValue` | (255) |
-| 12 | 1 | uint8 | `valid` | (0) |
+| 12 | 1 | uint8 | `valid` | Despite the name, a cooldown counter: when a gatherer can't path to the resource it is set to 2 (food) or 15 (others); while non-zero the resource is skipped, and each resource search decrements it. (0) |
 | 13 | 1 | uint8 | `gone` | (0) |
 | 14 | 1 | uint8 | `dropDistance` | (255) |
 | 15 | 1 | uint8 | `resourceType` | 0 food, 1 wood, 2 stone, 3 gold (255). |
@@ -184,17 +217,29 @@ write zeros there.
 - **Map size:** read into the module, then overwritten with the real map size at the AI's first
   update. Its only lasting effect is on the quadrant calculation for the loaded attacks.
 - **Attacks:** each record is passed to `storeAttackMemory`, which gives it a new slot ID and
-  increments the 4 × 4 per-quadrant attack counters.
+  increments the 4 × 4 per-quadrant attack counters. The time stamp is kept as it was, so loaded
+  records carry world times from the previous game, which can be later than the current game's
+  clock.
 - **Objects:** each record is added to object memory and to the AI's important-unit list. No
-  unit-history (`.uh`) counting happens here.
+  unit-history (`.uh`) counting happens here. Entries are only updated when the object is seen
+  again, so a Town Center not seen in the new game is written back with its old values.
 - **Resources:** each array is replaced wholesale by the file's array, including the `gone` and
-  `valid` flags and the drop-site IDs from the end of the last game. A later sighting of the same
-  object ID updates the entry in place.
+  `valid` values and the drop-site IDs from the end of the last game. A later sighting of the same
+  object ID updates the entry in place; new resources are appended. The files therefore grow from
+  play to play.
 - **Miscs and items to defend:** appended to their lists.
 
 All records are keyed by object ID, so they only make sense if the next play produces the same IDs.
-That is likely for objects placed in the scenario, but not for anything built during play (not
-verified).
+That is likely for objects placed in the scenario, but not for anything built during play. In the
+8-player sample, the starting Town Centers of players 1–8 had the consecutive IDs 13649–13656
+in player order, while a Town Center built during play had a much higher ID. Two independent
+first plays (each started without learn files) shared 570–1,650 resource IDs per player, all up
+to about 14,700. 99 % of them had the same resource type and position in both, and the starting
+Town Centers had the same IDs and positions. So objects placed in the scenario do keep their IDs
+from play to play. Objects created during play get IDs above that range, which belong to unrelated
+objects in the next play.
+
+Each player's own Town Center appears in its file, along with the enemy Town Centers it saw.
 
 Effect on the AI (summary, not traced in full):
 
@@ -203,6 +248,47 @@ Effect on the AI (summary, not traced in full):
 - Attacks it suffered raise the influence map used for several building placement types around
   those areas.
 - They also add +25 per attack to a quadrant's score when it picks an exploration target.
+- Remembered **enemy** Town Centers exclude every resource within 25 tiles from the gatherer
+  search (`withinXTilesOfEnemyTowncenter`). The check uses the remembered position and owner, so
+  it also applies to Town Centers that existed only in an earlier play.
+
+### Effects over repeated plays
+
+The data accumulates and is never cleaned up. There is no in-game reset; deleting the files is the
+only way to clear it.
+
+- **`gone` is permanent.** The resource search sets `gone = 1` when no object with that ID exists
+  at that moment. It is reset only when a new entry is created, and a later sighting of the same ID
+  does not clear it. A resource that was used up or missing once is therefore ignored in every
+  later play, even if the scenario places it again.
+- **IDs are not checked.** The search looks the remembered ID up and uses whatever object has it
+  now. It does not check that the object is still the same resource, and it scores the candidate
+  using the remembered position.
+- **Town Centers remain** with the owner and position they had when last seen, and keep excluding
+  nearby resources. This includes Town Centers last seen at 0 HP, because the exclusion check
+  ignores hit points.
+- **One long game is enough.** A single 2–12-hour play started without learn files already
+  ended with 57–78 % of food and up to 73 % of wood, stone or gold marked gone. Those
+  resources really were used up in that game, but the scenario places them again, and the next
+  play ignores them for good.
+- **Diplomacy is not stored.** Owners are plain player numbers, and whether one is an enemy is
+  decided by the current game's diplomacy. Data learned while players were allied therefore
+  counts as enemy data once they are enemies, and the reverse.
+- **The arrays only grow.** Each gatherer search walks all `numResources` entries of a type, and
+  for each candidate scans the 500-slot object memory. That cost grows with every play.
+
+Measured on the 8-player sample after three to four plays (one of them about 6.9 hours of game
+time):
+
+| Measure | Value |
+|---|---|
+| Food entries marked gone | 62–72 % |
+| Wood entries marked gone | 13–18 % |
+| Stone entries marked gone | 42–66 % |
+| Gold entries marked gone | 21–35 % |
+| Remaining resources inside the 25-tile zone of a remembered enemy Town Center | 17–34 % |
+| Resource entries per player | 5,300–7,100 |
+| Wood slots allocated | 6,400–12,800 |
 
 ## Known bugs
 
@@ -215,8 +301,17 @@ Effect on the AI (summary, not traced in full):
   + `.N` can exceed the 256-byte buffer, and `sprintf` does not check.
 - **Full attack table.** When all 25 slots are used, `storeAttackMemory` overwrites the slot with
   the *newest* time stamp instead of the oldest, and sets that record's `id` to 25 (the loop
-  counter). Once the table is full, the most recent attack keeps being replaced while the 24 older
-  ones stay. In a real file this shows up as IDs 0–23 followed by 25.
+  counter). If several slots share the newest time stamp, the lowest of them is replaced. Once the
+  table is full, the most recent attack keeps being replaced while the 24 older ones stay. In real
+  files this shows up as one record with ID 25: usually in the last slot (IDs 0–23, 25). In one file
+  it was in slot 17, the first of eight slots with the same time stamp.
+
+  Loaded records make this worse. They keep their old time stamps, while the new game's clock
+  starts at 0, so each new attack replaces the loaded record with the highest remaining time stamp.
+  That walks through the old records until the clock passes them, and from then on a single slot
+  is overwritten. After a second play the table held mostly attacks from the first minutes of both
+  games, several records with ID 25, and only one record from the last 90 minutes of a
+  100-minute game.
 - **No validation on read.** Counts and `maxResources` are trusted. A negative or huge value leads
   to a bad allocation, and a truncated file reads past the end of the data.
 
