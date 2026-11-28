@@ -12,6 +12,7 @@ binary layout, so that tools can read and write these files.
 | `scenario\scenario.inf` | Cache of the scenario folder (names, descriptions, player counts) | [scenario_inf_format.md](scenario_inf_format.md) |
 | `learn\*.uh` | AI unit history per profile (which unit types the player fields) | [uh_format.md](uh_format.md) |
 | `learn\<scenario><profile>.<player>` | AI learn data per scenario, profile and computer player (attacks, Town Centers, resource sites), enabled by strategic number 105 in the `.per` file | [scenario_learn_format.md](scenario_learn_format.md) |
+| `data\aoe.ply`, `data2\aoe.ply` | AI playbook: text file of attack manoeuvres ("plays") used when strategic number 162 is set | [aoe_ply_format.md](aoe_ply_format.md) |
 
 ## Planned
 
@@ -22,7 +23,6 @@ These formats may follow:
 | `*.scn` / `*.scx` | Scenarios (map, players, units, triggers/victory conditions) |
 | `*.cpn` / `*.cpx` | Campaigns (bundles of scenarios) |
 | `*.gmx` | Saved games |
-| `data\aoe.ply` | AI "playbook" of attack maneuvers |
 
 ## Common conventions
 
