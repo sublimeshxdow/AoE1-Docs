@@ -12,8 +12,9 @@ it on per player in that player's `.per` file (strategic number 105).
 > `TRIBE_Player::loadAIInformation` (`tplayer.cpp`), `VictoryConditionRuleSystem::loadRules` /
 > `execute` (`taistrmd.cpp`), and the record definitions in `include/taiinf_records.h`.
 > **Verification:** the example reader was tested on a synthetic file built with the MSVC x86 record
-> layout (round trip and truncation checks). It has **not yet been checked against a real file**
-> from a released build.
+> layout (round trip and truncation checks). It was also checked against one real learn file
+> (230 bytes on disk, 696 after decompression): it parsed with no bytes left over, all fields held
+> plausible values, and the file showed the full-table slot bug described below.
 
 ## File name and location
 
@@ -118,7 +119,7 @@ counted as food.
 
 | Offset | Size | Type | Field | Notes |
 |---|---|---|---|---|
-| 0 | 4 | int32 | `id` | Slot index. Ignored on read (reassigned). |
+| 0 | 4 | int32 | `id` | Slot index, except 25 for a record that replaced another in a full table (see known bugs). Ignored on read (reassigned). |
 | 4 | 1 | uint8 | `type` | Always 0 in this build. |
 | 5 | 1 | uint8 | `minX` | Area, tile coordinates. |
 | 6 | 1 | uint8 | `minY` | |
@@ -212,6 +213,10 @@ Effect on the AI (summary, not traced in full):
   undefined string.
 - **Name overflow.** `learn\` + scenario name (up to 223 characters) + profile name (up to 254)
   + `.N` can exceed the 256-byte buffer, and `sprintf` does not check.
+- **Full attack table.** When all 25 slots are used, `storeAttackMemory` overwrites the slot with
+  the *newest* time stamp instead of the oldest, and sets that record's `id` to 25 (the loop
+  counter). Once the table is full, the most recent attack keeps being replaced while the 24 older
+  ones stay. In a real file this shows up as IDs 0–23 followed by 25.
 - **No validation on read.** Counts and `maxResources` are trusted. A negative or huge value leads
   to a bad allocation, and a truncated file reads past the end of the data.
 
