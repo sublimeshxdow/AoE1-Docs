@@ -9,8 +9,14 @@ statistics, no AI learning data (`learn\`).
 
 > Source: derived from [dcostap/aoe1-decomp](https://github.com/dcostap/aoe1-decomp)
 > (a reconstruction of the Rise of Rome beta, July 1998), mainly `gameinfo.cpp`,
-> `basegame.cpp`, `rge_fio.cpp` and `campaign.cpp`. Released builds are expected to match;
-> differences in later patches are possible.
+> `basegame.cpp`, `rge_fio.cpp` and `campaign.cpp`.
+> **Verification:** checked against two real files written by UPatch 1.2:
+> - one with an empty profile list (12 bytes on disk);
+> - one with one profile and 16 campaigns (1,686 bytes, 4,659 decompressed).
+>
+> The example reader below parsed both with nothing left over, and the second matches the size
+> formula in 3.4 exactly. That file also shows leftover bytes after the names' NUL and the
+> load-path bug described in section 4.
 
 ---
 
@@ -140,6 +146,12 @@ count.
 > `rehook_campaigns` function (called when campaigns are rescanned) handles this case
 > correctly. Editing `scenario_num` or replacing a campaign file with a longer version of the
 > same name can therefore corrupt memory.
+>
+> At exit, the save routine writes `scenario_num` status bytes from the old, shorter block, so
+> unrelated heap data ends up in the file. The real sample shows this: one campaign entry has 26
+> status bytes, of which only the first 8 are valid. Bytes 8–25 hold `17, 0, 0, 0, 17, 0, 0, 0, 2,
+> 0, …, 33, 0`, including values that are no status at all. Readers should treat status values
+> other than 0–2 as corrupt; tools can repair such an entry by setting those bytes to 0.
 
 **Unused bytes:** names are copied with `strcpy` into a 256-byte buffer, and 255 bytes are
 written. The bytes after the terminating NUL are not cleared and can contain leftover data.
@@ -148,6 +160,10 @@ Readers must stop at the first NUL; writers should pad with zeros.
 **What else uses the profile:** the **current profile's name** is used elsewhere as a key, for
 example for AI learn files (`learn\<scenario><name>.<n>`, `learn\<name>.uh`) and AI logs
 (`AILog\<name>.log`). Renaming a profile in this file detaches it from those files.
+
+Removing a profile in the game only drops it from the in-memory list, and the file is rewritten
+at exit. No other files are deleted, so the profile's learn files stay in `learn\` and are picked
+up again by a new profile with the same name.
 
 ---
 

@@ -11,8 +11,14 @@ files the next time it starts.
 
 > Source: derived from [dcostap/aoe1-decomp](https://github.com/dcostap/aoe1-decomp)
 > (a reconstruction of the Rise of Rome beta, July 1998), mainly `sceninfo.cpp`,
-> `scenario.cpp`, `tscenaro.cpp` and `basegame.cpp`. Released builds are expected to match;
-> differences in later patches are possible.
+> `scenario.cpp`, `tscenaro.cpp` and `basegame.cpp`.
+> **Verification:** checked against a real `scenario.inf` written by UPatch 1.2 (21,202 bytes,
+> 42 entries: 26 `.scn`, then 16 `.scx`).
+> - The example reader below parsed every byte with nothing left over.
+> - Every entry has `header_size = description_size + 20`.
+> - Names and descriptions decode as Windows-1252.
+> - The `time` values are plausible file dates (2009–2019).
+> - Two entries cached from broken scenario files show the cases described in 3.3 and 4.
 
 ---
 
@@ -68,9 +74,9 @@ keeps a copy of it.
 | Size | Type | Field | Notes |
 |---|---|---|---|
 | 4 | `int32` | `header_size` | size of the header **after** this field (see below); **ignored when reading** |
-| 4 | `int32` | `header_version` | the game writes `2` |
+| 4 | `int32` | `header_version` | the editor writes `2`; the cache copies whatever the scenario file contains, unchecked (see 4) |
 | 4 | `int32` | `timestamp` | only if `header_version >= 2`. Called `checksum` in the source, but it is `time()` at the moment the scenario was saved in the editor |
-| 4 | `int32` | `description_size` | length of the description **including** its NUL; `0` = no description |
+| 4 | `int32` | `description_size` | length of the description **including** its NUL; `0` = no description. An empty description is also stored as `1` (just the NUL); both occur in real files |
 | `description_size` | `char[]` | `description` | scenario description (the text shown when selecting a scenario) |
 | 4 | `int32` | `any_sp_victory` | 1 if any active player has single-player victory conditions set, else 0 |
 | 4 | `int32` | `active_player_count` | number of active players in the scenario (1–16) |
@@ -80,6 +86,9 @@ timestamp and description-size fields, the description, and the two trailing fie
 counted even for `header_version < 2`, where the timestamp field is absent, so for such old
 headers the value is 4 too high. Readers should not rely on it; the game itself parses the header
 field by field.
+
+`description_size` is not copied either. It is recomputed as `strlen(description) + 1`, so a
+description containing an embedded NUL is cut off there when the cache is written.
 
 The two trailing fields are read only if the description could be allocated. In practice they are
 always present.
@@ -114,8 +123,17 @@ Consequences:
   original modification time, so the list can keep showing the old description and player count.
   Fix: touch the file (update its modification time) or delete `scenario.inf`.
 - Renaming a file, even only its case, creates a new entry.
-- The version string of the scenario file is not checked during a refresh; a non-scenario file
-  named `*.scn` is parsed as if it were one.
+- The version string of the scenario file is not checked during a refresh, and neither are the
+  header values. A damaged or non-scenario file named `*.scn` / `*.scx` is parsed as if it were a
+  scenario, and whatever its first bytes contain is cached and written back at exit. The real
+  sample has two such entries, both Windows Explorer copies (`… - Kopie.scx`):
+  - one with `header_version = 1227180735`, a garbage timestamp, no description, and garbage
+    `any_sp_victory` and `active_player_count` values;
+  - one with `header_version = -1`, so its entry has **no timestamp field** at all, and
+    `active_player_count = 0`.
+
+  Readers must therefore handle both header shapes, and should treat out-of-range values as
+  "unknown" rather than errors.
 
 ---
 
