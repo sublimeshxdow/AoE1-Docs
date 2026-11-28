@@ -56,8 +56,9 @@ list. It deletes no files, so that profile's learn files stay in `learn\`, and t
 if a profile with the same name is created later.
 
 If no profile is selected, the profile name is a NULL pointer passed to `sprintf("%s")`. The MSVC
-runtime prints that as `(null)`, giving `learn\Siege.scn(null).2`. This follows from the runtime's
-behaviour and has not been tested in the game.
+runtime prints that as `(null)`, giving `learn\Siege.scn(null).2`. Tested in UPatch 1.2: a scenario
+can be played with no profile, and every computer player with SN 105 = 1 writes a normal learn
+file with `(null)` in the name, for example `learn\Siege.scn(null).2`.
 
 `loadLearnInfo` also has a `learn\default.<player>` branch for a NULL scenario name. That branch is
 unreachable: the only caller skips the call when the name is empty.
